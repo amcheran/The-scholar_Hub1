@@ -33,9 +33,11 @@ function ScholarHubContent() {
   const [, startTransition] = useTransition();
 
   // Persistent Auth Session State
-  const [authSession, setAuthSession] = useState<AuthSessionState>(() =>
-    AuthService.getStoredSession()
-  );
+  const [authSession, setAuthSession] = useState<AuthSessionState>({
+    isAuthenticated: false,
+    isGuest: false,
+    user: null,
+  });
 
   // Live Supabase Database state: Profile & Saved Applications
   const [profile, setProfile] = useState<UserProfile>(DEFAULT_EMPTY_PROFILE);
@@ -119,6 +121,15 @@ function ScholarHubContent() {
           fullName: 'Guest Scholar',
         });
       }
+    }).catch(() => {
+      if (!isMounted) return;
+      setAuthSession({
+        isAuthenticated: false,
+        isGuest: false,
+        user: null,
+      });
+      setProfile(DEFAULT_EMPTY_PROFILE);
+      setSavedApplications([]);
     });
 
     // 2. Real-time auth state subscription (signs in, signs out, or registers)
@@ -142,7 +153,11 @@ function ScholarHubContent() {
   }, [loadUserDataFromSupabase]);
 
   const handleSignOut = async () => {
-    await AuthService.signOut();
+    try {
+      await AuthService.signOut();
+    } catch (err) {
+      console.error('Failed to sign out:', err);
+    }
     setAuthSession({ isAuthenticated: false, isGuest: false, user: null });
     setProfile(DEFAULT_EMPTY_PROFILE);
     setSavedApplications([]);

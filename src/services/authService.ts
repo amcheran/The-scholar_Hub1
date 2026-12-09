@@ -1,6 +1,4 @@
-import { Session, User } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
-import { UserProfile } from '../types';
 import { ProfileService } from './profileService';
 
 export interface AuthSessionState {
@@ -13,87 +11,42 @@ export interface AuthSessionState {
   } | null;
 }
 
-const AUTH_STORAGE_KEY = 'scholarhub_auth_session';
-
 export class AuthService {
   /**
-   * Get cached session from localStorage for immediate load without layout shift
-   */
-  static getStoredSession(): AuthSessionState {
-    try {
-      const stored = localStorage.getItem(AUTH_STORAGE_KEY);
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        if (parsed && typeof parsed.isAuthenticated === 'boolean') {
-          return parsed;
-        }
-      }
-    } catch {
-      // fallback
-    }
-    return {
-      isAuthenticated: false,
-      isGuest: false,
-      user: null,
-    };
-  }
-
-  /**
-   * Save session state locally to keep user logged in across page reloads
-   */
-  static saveStoredSession(sessionState: AuthSessionState): void {
-    try {
-      localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(sessionState));
-    } catch (e) {
-      console.error('Failed to store session in localStorage:', e);
-    }
-  }
-
-  /**
-   * Clear session state locally
-   */
-  static clearStoredSession(): void {
-    try {
-      localStorage.removeItem(AUTH_STORAGE_KEY);
-    } catch (e) {
-      console.error('Failed to clear stored session:', e);
-    }
-  }
-
-  /**
-   * Check Supabase auth session and sync with local state
+   * Check the live Supabase auth session and sync the public profile.
    */
   static async checkCurrentSession(): Promise<AuthSessionState> {
-    try {
-      const { data, error } = await supabase.auth.getSession();
-      if (!error && data?.session?.user) {
-        const sbUser = data.session.user;
-        const fullName =
-          sbUser.user_metadata?.full_name ||
-          sbUser.user_metadata?.name ||
-          sbUser.email?.split('@')[0] ||
-          'Scholar';
-
-        const state: AuthSessionState = {
-          isAuthenticated: true,
-          isGuest: false,
-          user: {
-            id: sbUser.id,
-            email: sbUser.email || '',
-            fullName,
-          },
-        };
-        this.saveStoredSession(state);
-        this.syncUserProfileWithAuth(state.user!);
-        return state;
-      }
-    } catch (err) {
-      console.warn('Supabase getSession error (falling back to stored session):', err);
+    const { data, error } = await supabase.auth.getSession();
+    if (error) {
+      throw new Error(error.message);
     }
 
-    // If Supabase session is not found, check if a valid guest or prior session exists
-    const stored = this.getStoredSession();
-    return stored;
+    const sbUser = data.session?.user;
+    if (!sbUser) {
+      return {
+        isAuthenticated: false,
+        isGuest: false,
+        user: null,
+      };
+    }
+
+    const fullName =
+      sbUser.user_metadata?.full_name ||
+      sbUser.user_metadata?.name ||
+      sbUser.email?.split('@')[0] ||
+      'Scholar';
+
+    const state: AuthSessionState = {
+      isAuthenticated: true,
+      isGuest: false,
+      user: {
+        id: sbUser.id,
+        email: sbUser.email || '',
+        fullName,
+      },
+    };
+    await this.syncUserProfileWithAuth(state.user!);
+    return state;
   }
 
   /**
@@ -118,21 +71,14 @@ export class AuthService {
             fullName,
           },
         };
-        this.saveStoredSession(state);
         this.syncUserProfileWithAuth(state.user!);
         callback(state);
       } else {
-        const stored = this.getStoredSession();
-        // Only clear if not in guest mode
-        if (!stored.isGuest) {
-          const cleared: AuthSessionState = {
-            isAuthenticated: false,
-            isGuest: false,
-            user: null,
-          };
-          this.saveStoredSession(cleared);
-          callback(cleared);
-        }
+        callback({
+          isAuthenticated: false,
+          isGuest: false,
+          user: null,
+        });
       }
     });
   }
@@ -157,10 +103,10 @@ export class AuthService {
         throw new Error(error.message || 'Failed to sign in. Please check your credentials.');
       }
 
-      if (data?.user) {
+      if (data?.session?.user) {
         const fullName =
-          data.user.user_metadata?.full_name ||
-          data.user.user_metadata?.name ||
+          data.session.user.user_metadata?.full_name ||
+          data.session.user.user_metadata?.name ||
           trimmedEmail.split('@')[0] ||
           'Scholar';
 
@@ -168,13 +114,12 @@ export class AuthService {
           isAuthenticated: true,
           isGuest: false,
           user: {
-            id: data.user.id,
-            email: data.user.email || trimmedEmail,
+            id: data.session.user.id,
+            email: data.session.user.email || trimmedEmail,
             fullName,
           },
         };
 
-        this.saveStoredSession(sessionState);
         this.syncUserProfileWithAuth(sessionState.user!);
         return sessionState;
       }
@@ -221,19 +166,24 @@ export class AuthService {
 
       const user = data?.user;
       const isConfirmed = Boolean(data?.session || user?.confirmed_at);
+      const authenticatedUser = data?.session?.user;
 
       const sessionState: AuthSessionState = {
-        isAuthenticated: true,
+        isAuthenticated: Boolean(authenticatedUser),
         isGuest: false,
         user: {
-          id: user?.id || `usr_${Date.now()}`,
-          email: trimmedEmail,
-          fullName: cleanName,
+          id: authenticatedUser?.id || '',
+          email: authenticatedUser?.email || trimmedEmail,
+          fullName:
+            authenticatedUser?.user_metadata?.full_name ||
+            authenticatedUser?.user_metadata?.name ||
+            cleanName,
         },
       };
 
-      this.saveStoredSession(sessionState);
-      this.syncUserProfileWithAuth(sessionState.user!);
+      if (authenticatedUser) {
+        this.syncUserProfileWithAuth(sessionState.user!);
+      }
 
       return {
         state: sessionState,
@@ -261,8 +211,6 @@ export class AuthService {
       user: guestUser,
     };
 
-    this.saveStoredSession(sessionState);
-    this.syncUserProfileWithAuth(guestUser, true);
     return sessionState;
   }
 
@@ -270,12 +218,9 @@ export class AuthService {
    * Sign Out
    */
   static async signOut(): Promise<void> {
-    try {
-      await supabase.auth.signOut();
-    } catch (e) {
-      console.warn('Supabase sign out error:', e);
-    } finally {
-      this.clearStoredSession();
+    const { error } = await supabase.auth.signOut();
+    if (error) {
+      throw new Error(error.message);
     }
   }
 
@@ -283,8 +228,7 @@ export class AuthService {
    * Synchronize active auth user info into Supabase public.profiles
    */
   private static async syncUserProfileWithAuth(
-    user: { id: string; email: string; fullName: string },
-    _isGuest: boolean = false
+    user: { id: string; email: string; fullName: string }
   ): Promise<void> {
     try {
       await ProfileService.fetchUserProfile(user.id);
