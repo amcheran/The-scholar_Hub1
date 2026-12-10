@@ -48,7 +48,6 @@ export class AuthService {
     await this.syncUserProfileWithAuth(state.user!);
     return state;
   }
-
   /**
    * Listen to Supabase auth state changes
    */
@@ -93,9 +92,11 @@ export class AuthService {
     }
 
     try {
+      console.log("testing 123");
       const { data, error } = await supabase.auth.signInWithPassword({
         email: trimmedEmail,
         password,
+        
       });
 
       if (error) {
