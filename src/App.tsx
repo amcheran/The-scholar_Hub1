@@ -10,7 +10,6 @@ import { MatchBreakdownModal } from './components/MatchBreakdownModal';
 import { ToastProvider, useToast } from './components/Toast';
 import { AuthWall } from './components/AuthWall';
 import { supabase } from './lib/supabase';
-import { AuthService, AuthSessionState } from './services/authService';
 import { ProfileService, DEFAULT_EMPTY_PROFILE } from './services/profileService';
 import { fetchOpportunitiesFromSupabase } from './services/opportunitiesService';
 import {
@@ -105,64 +104,7 @@ function ScholarHubContent() {
   }, []);
 
   // Synchronize session on mount & subscribe to Supabase Auth state changes
-  useEffect(() => {
-    let isMounted = true;
-
-    // 1. Initial check on mount
-    AuthService.checkCurrentSession().then(async (session) => {
-      if (!isMounted) return;
-      setAuthSession(session);
-      if (session.isAuthenticated && session.user?.id) {
-        await loadUserDataFromSupabase(session.user.id);
-      } else if (session.isGuest) {
-        setProfile({
-          ...DEFAULT_EMPTY_PROFILE,
-          userId: 'guest_user',
-          fullName: 'Guest Scholar',
-        });
-      }
-    }).catch(() => {
-      if (!isMounted) return;
-      setAuthSession({
-        isAuthenticated: false,
-        isGuest: false,
-        user: null,
-      });
-      setProfile(DEFAULT_EMPTY_PROFILE);
-      setSavedApplications([]);
-    });
-
-    // 2. Real-time auth state subscription (signs in, signs out, or registers)
-    const { data: authListener } = AuthService.onAuthStateChange(async (state) => {
-      if (!isMounted) return;
-      setAuthSession(state);
-
-      if (state.isAuthenticated && state.user?.id) {
-        await loadUserDataFromSupabase(state.user.id);
-      } else if (!state.isAuthenticated && !state.isGuest) {
-        // Immediate clean reset on sign-out
-        setProfile(DEFAULT_EMPTY_PROFILE);
-        setSavedApplications([]);
-      }
-    });
-
-    return () => {
-      isMounted = false;
-      authListener?.subscription?.unsubscribe?.();
-    };
-  }, [loadUserDataFromSupabase]);
-
-  const handleSignOut = async () => {
-    try {
-      await AuthService.signOut();
-    } catch (err) {
-      console.error('Failed to sign out:', err);
-    }
-    setAuthSession({ isAuthenticated: false, isGuest: false, user: null });
-    setProfile(DEFAULT_EMPTY_PROFILE);
-    setSavedApplications([]);
-    showToast('Signed Out', 'You have been safely signed out. Session and records cleared.', 'info');
-  };
+  
 
   // Quick lookup set of tracked opportunity IDs
   const trackedOppIdSet = useMemo(() => {
