@@ -98,7 +98,7 @@ export class AuthService {
         password,
         
       });
-        console.log(data);
+        console.log(data, "testing data");
 
       if (error) {
         // If Supabase rejected, throw error to let user know
