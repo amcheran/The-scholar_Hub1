@@ -37,24 +37,35 @@ export const AuthWall: React.FC<AuthWallProps> = ({ onAuthenticated, onNavigate 
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
+  const [needsConfirmationEmail, setNeedsConfirmationEmail] = useState<string | null>(null);
+  const [isResending, setIsResending] = useState(false);
   const [showPhotoModal, setShowPhotoModal] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
     setInfoMessage(null);
+    setNeedsConfirmationEmail(null);
     setIsLoading(true);
 
     try {
       if (mode === 'signup') {
-        const { state, confirmationRequired } = await AuthService.signUp(
+        const { state, confirmationRequired, profileError } = await AuthService.signUp(
           email,
           password,
           fullName
         );
         if (confirmationRequired) {
+          setNeedsConfirmationEmail(email.trim());
           setInfoMessage(
-            'Account created! Please check your email inbox if verification is requested. Signing you in now...'
+            `Account created for ${email.trim()}! Please check your inbox and click the confirmation link, then sign in.`
+          );
+          setMode('signin');
+          return;
+        }
+        if (profileError) {
+          setErrorMessage(
+            `Account signed in, but database profile setup reported: ${profileError}`
           );
         }
         onAuthenticated(state);
@@ -64,9 +75,28 @@ export const AuthWall: React.FC<AuthWallProps> = ({ onAuthenticated, onNavigate 
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Authentication failed. Please try again.';
+      if (msg.toLowerCase().includes('not been confirmed')) {
+        setNeedsConfirmationEmail(email.trim());
+      }
       setErrorMessage(msg);
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const handleResendConfirmation = async () => {
+    const targetEmail = needsConfirmationEmail || email.trim();
+    if (!targetEmail) return;
+    setIsResending(true);
+    setErrorMessage(null);
+    try {
+      await AuthService.resendConfirmationEmail(targetEmail);
+      setInfoMessage(`Verification email resent to ${targetEmail}. Please check your inbox and spam folder.`);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to resend confirmation email.';
+      setErrorMessage(msg);
+    } finally {
+      setIsResending(false);
     }
   };
 
@@ -270,14 +300,38 @@ export const AuthWall: React.FC<AuthWallProps> = ({ onAuthenticated, onNavigate 
             {errorMessage && (
               <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <div className="leading-relaxed">{errorMessage}</div>
+                <div className="leading-relaxed flex-1">
+                  <p>{errorMessage}</p>
+                  {needsConfirmationEmail && (
+                    <button
+                      type="button"
+                      onClick={handleResendConfirmation}
+                      disabled={isResending}
+                      className="mt-2 font-bold text-rose-800 underline hover:text-rose-950 disabled:opacity-60 cursor-pointer"
+                    >
+                      {isResending ? 'Sending verification link...' : 'Resend confirmation email'}
+                    </button>
+                  )}
+                </div>
               </div>
             )}
 
             {infoMessage && (
               <div className="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-start gap-2">
                 <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-                <div className="leading-relaxed">{infoMessage}</div>
+                <div className="leading-relaxed flex-1">
+                  <p>{infoMessage}</p>
+                  {needsConfirmationEmail && (
+                    <button
+                      type="button"
+                      onClick={handleResendConfirmation}
+                      disabled={isResending}
+                      className="mt-2 font-bold text-emerald-900 underline hover:text-emerald-700 disabled:opacity-60 cursor-pointer"
+                    >
+                      {isResending ? 'Sending verification link...' : 'Resend confirmation email'}
+                    </button>
+                  )}
+                </div>
               </div>
             )}
 
