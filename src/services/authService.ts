@@ -82,8 +82,17 @@ export class AuthService {
     if (!trimmedEmail || !password) {
       throw new Error('Please enter both email and password.');
     }
+  const { data, error } = await supabase.auth.signInWithPassword({
+      email: trimmedEmail,
+      password,
+  });
 
+    if (error) {
+      console.error('Auth error:', error.status, error.message);
+      throw new Error(error.message);
+  }
     try {
+      
       const { data, error } = await supabase.auth.signInWithPassword({
         email: trimmedEmail,
         password,
@@ -111,14 +120,18 @@ export class AuthService {
           fullName,
         },
       };
-
+    
       // await this.syncUserProfileWithAuth(state.user!);
       return state;
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Failed to sign in.';
       throw new Error(message);
     }
+
+    
   }
+
+  
 
   /**
    * Sign Up with Email & Password
