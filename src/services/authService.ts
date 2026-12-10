@@ -113,7 +113,6 @@ export class AuthService {
       };
 
       // await this.syncUserProfileWithAuth(state.user!);
-      console.log('User signed in successfully:', state.user);
       return state;
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Failed to sign in.';
