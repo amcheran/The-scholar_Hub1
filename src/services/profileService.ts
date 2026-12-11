@@ -1,5 +1,7 @@
 import { supabase } from '../lib/supabase';
 import { UserProfile, EducationLevel, FinancialNeedLevel } from '../types';
+import { safeLocalStorage } from '../utils/safeStorage';
+import { isValidUuid } from '../auth/permissions';
 
 export interface SupabaseProfileRow {
   id: string;
@@ -25,27 +27,22 @@ export const DEFAULT_EMPTY_PROFILE: UserProfile = {
   isConfigured: false,
 };
 
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const GUEST_PROFILE_STORAGE_KEY = 'scholarhub_guest_profile';
 const USER_PREFS_STORAGE_PREFIX = 'scholarhub_user_prefs_';
 
-function isValidUuid(value?: string | null): value is string {
-  return Boolean(value && UUID_REGEX.test(value));
-}
-
 function getLocalPreferences(userId: string): Partial<UserProfile> {
   try {
-    const raw = localStorage.getItem(`${USER_PREFS_STORAGE_PREFIX}${userId}`);
+    const raw = safeLocalStorage.getItem(`${USER_PREFS_STORAGE_PREFIX}${userId}`);
     if (raw) return JSON.parse(raw) as Partial<UserProfile>;
   } catch {
-    // ignore storage errors
+    // ignore parse/storage errors
   }
   return {};
 }
 
 function saveLocalPreferences(userId: string, profile: UserProfile): void {
   try {
-    localStorage.setItem(
+    safeLocalStorage.setItem(
       `${USER_PREFS_STORAGE_PREFIX}${userId}`,
       JSON.stringify({
         financialNeed: profile.financialNeed,
@@ -61,7 +58,7 @@ function saveLocalPreferences(userId: string, profile: UserProfile): void {
 
 export function getGuestProfile(): UserProfile {
   try {
-    const raw = localStorage.getItem(GUEST_PROFILE_STORAGE_KEY);
+    const raw = safeLocalStorage.getItem(GUEST_PROFILE_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<UserProfile>;
       return {
@@ -71,7 +68,7 @@ export function getGuestProfile(): UserProfile {
       };
     }
   } catch {
-    // ignore storage errors
+    // ignore parse/storage errors
   }
   return {
     ...DEFAULT_EMPTY_PROFILE,
@@ -87,7 +84,7 @@ export function saveGuestProfile(profile: UserProfile): UserProfile {
     isConfigured: true,
   };
   try {
-    localStorage.setItem(GUEST_PROFILE_STORAGE_KEY, JSON.stringify(saved));
+    safeLocalStorage.setItem(GUEST_PROFILE_STORAGE_KEY, JSON.stringify(saved));
   } catch {
     // ignore storage errors
   }
@@ -107,59 +104,68 @@ export class ProfileService {
       return { success: false, error: 'Invalid user ID for database profile.' };
     }
 
-    const { data: sessionData } = await supabase.auth.getSession();
-    const sessionUser = sessionData?.session?.user;
-    if (!sessionUser || sessionUser.id !== userId) {
-      return {
-        success: false,
-        error: 'Active Supabase session required before creating a profile.',
+    try {
+      const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
+      if (sessionErr) {
+        return { success: false, error: sessionErr.message };
+      }
+
+      const sessionUser = sessionData?.session?.user;
+      if (!sessionUser || sessionUser.id !== userId) {
+        return {
+          success: false,
+          error: 'Active Supabase session required before creating a profile.',
+        };
+      }
+
+      const { data: existing, error: selectError } = await supabase
+        .from('profiles')
+        .select('id, email, full_name, gpa, major, education_level, updated_at')
+        .eq('id', userId)
+        .maybeSingle();
+
+      if (selectError) {
+        console.warn('Error checking existing Supabase profile:', selectError.message);
+      }
+
+      if (existing) {
+        return { success: true, row: existing as SupabaseProfileRow };
+      }
+
+      const resolvedEmail = email || sessionUser.email || null;
+      const resolvedName =
+        fullName ||
+        sessionUser.user_metadata?.full_name ||
+        sessionUser.user_metadata?.name ||
+        resolvedEmail?.split('@')[0] ||
+        'Scholar';
+
+      const initialRow: SupabaseProfileRow = {
+        id: userId,
+        email: resolvedEmail,
+        full_name: resolvedName,
+        gpa: 0,
+        major: '',
+        education_level: 'Undergraduate',
+        updated_at: new Date().toISOString(),
       };
+
+      const { data: upserted, error: upsertError } = await supabase
+        .from('profiles')
+        .upsert(initialRow, { onConflict: 'id' })
+        .select('id, email, full_name, gpa, major, education_level, updated_at')
+        .maybeSingle();
+
+      if (upsertError) {
+        console.error('Could not provision initial profile in Supabase:', upsertError.message);
+        return { success: false, error: upsertError.message };
+      }
+
+      return { success: true, row: (upserted as SupabaseProfileRow) || initialRow };
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to provision profile.';
+      return { success: false, error: msg };
     }
-
-    const { data: existing, error: selectError } = await supabase
-      .from('profiles')
-      .select('id, email, full_name, gpa, major, education_level, updated_at')
-      .eq('id', userId)
-      .maybeSingle();
-
-    if (selectError) {
-      console.warn('Error checking existing Supabase profile:', selectError.message);
-    }
-
-    if (existing) {
-      return { success: true, row: existing as SupabaseProfileRow };
-    }
-
-    const resolvedEmail = email || sessionUser.email || null;
-    const resolvedName =
-      fullName ||
-      sessionUser.user_metadata?.full_name ||
-      sessionUser.user_metadata?.name ||
-      resolvedEmail?.split('@')[0] ||
-      'Scholar';
-
-    const initialRow: SupabaseProfileRow = {
-      id: userId,
-      email: resolvedEmail,
-      full_name: resolvedName,
-      gpa: 0,
-      major: '',
-      education_level: 'Undergraduate',
-      updated_at: new Date().toISOString(),
-    };
-
-    const { data: upserted, error: upsertError } = await supabase
-      .from('profiles')
-      .upsert(initialRow, { onConflict: 'id' })
-      .select('id, email, full_name, gpa, major, education_level, updated_at')
-      .maybeSingle();
-
-    if (upsertError) {
-      console.error('Could not provision initial profile in Supabase:', upsertError.message);
-      return { success: false, error: upsertError.message };
-    }
-
-    return { success: true, row: (upserted as SupabaseProfileRow) || initialRow };
   }
 
   /**
@@ -168,12 +174,10 @@ export class ProfileService {
    */
   static async fetchUserProfile(explicitUserId?: string): Promise<UserProfile | null> {
     try {
-      // 1. Resolve active authenticated user session from Supabase Auth
       const { data: sessionData } = await supabase.auth.getSession();
       const sessionUser = sessionData?.session?.user || null;
 
       if (!sessionUser) {
-        // Not authenticated in Supabase; return local guest profile only if explicitly guest
         if (explicitUserId && explicitUserId.startsWith('guest')) {
           return getGuestProfile();
         }
@@ -193,7 +197,6 @@ export class ProfileService {
         authUserEmail.split('@')[0] ||
         'Scholar';
 
-      // 2. Fetch or provision profile row in `public.profiles`
       const ensureResult = await this.ensureUserProfile(userId, authUserEmail, authUserFullName);
       const row = ensureResult.row;
       const localPrefs = getLocalPreferences(userId);
@@ -248,7 +251,6 @@ export class ProfileService {
     profile: UserProfile
   ): Promise<{ success: boolean; data?: UserProfile; error?: string }> {
     try {
-      // Resolve live authenticated session directly from Supabase Auth
       const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
       if (sessionError) {
         console.warn('Supabase session check warning:', sessionError.message);
@@ -256,7 +258,6 @@ export class ProfileService {
 
       const sessionUser = sessionData?.session?.user;
       if (!sessionUser || !isValidUuid(sessionUser.id)) {
-        // Guest preview mode: persist locally without hitting Supabase `profiles` UUID/RLS rules
         if (profile.userId && profile.userId.startsWith('guest')) {
           const guestSaved = saveGuestProfile(profile);
           return {
@@ -301,7 +302,6 @@ export class ProfileService {
         return { success: false, error: friendlyError };
       }
 
-      // Also persist extended academic preferences in Supabase Auth user_metadata + local cache
       saveLocalPreferences(currentUserId, profile);
       try {
         await supabase.auth.updateUser({
