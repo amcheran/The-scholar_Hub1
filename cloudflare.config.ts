@@ -19,4 +19,6 @@ export default defineConfig({
 			notFoundHandling: "single-page-application",
 		},
 	},
+
 });
+

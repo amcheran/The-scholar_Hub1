@@ -12,3 +12,4 @@ coverage/
 .dev.vars*
 !.dev.vars.example
 .cloudflare/
+.staged-opportunities.json
