@@ -1,4 +1,5 @@
 ﻿import fs from "node:fs/promises";
+import { insertingOpportunities } from '@supabase/supabase-js'
 import { SOURCES as sources } from "./sources.js";
 // const sources = JSON.parse(await fs.readFile("sources.json", "utf8"));
 const API_KEY = process.env.GEMINI_API_KEY;
@@ -78,3 +79,19 @@ for (const source of sources) {
 
 await fs.writeFile("staged-opportunities.json", JSON.stringify(staged, null, 2));
 console.log(`Saved ${staged.length} draft records to staged-opportunities.json`);
+
+async function insertData() {
+  const { data, error } = await supabase
+    .from('countries') // Replace with your table name
+    .insert([
+      { name: 'Zambia', capital: 'Lusaka', code: 'ZM' },
+    ])
+    .select() // Optional: returns the newly inserted row(s)
+
+  if (error) {
+    console.error('Error inserting data:', error.message)
+    return
+  }
+
+  console.log('Inserted row:', data)
+}
